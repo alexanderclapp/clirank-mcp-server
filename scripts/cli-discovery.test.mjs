@@ -84,8 +84,21 @@ test("hosted MCP supports multiple consecutive HTTP requests and matches its car
   const { spawn } = await import("node:child_process");
   const { createInterface } = await import("node:readline");
   const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+  const fixture = createServer((req, res) => {
+    const { pathname } = new URL(req.url, "http://localhost");
+    const record = { slug: "docker-hub", name: "Docker Hub", installCommand: "fixture only" };
+    const catalog = {
+      "/api/cli": { results: [record] },
+      "/api/cli/docker-hub": record,
+    };
+    res.writeHead(pathname in catalog ? 200 : 404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(catalog[pathname] ?? {}));
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  t.after(() => new Promise((resolve) => fixture.close(resolve)));
   const child = spawn(process.execPath, ["dist/index.js"], {
-    env: { ...process.env, MCP_TRANSPORT: "http", PORT: "0" },
+    env: { ...process.env, MCP_TRANSPORT: "http", PORT: "0", CLIRANK_API_URL: `http://127.0.0.1:${fixture.address().port}/api` },
     stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(() => { child.kill(); });
@@ -110,5 +123,14 @@ test("hosted MCP supports multiple consecutive HTTP requests and matches its car
   const card = await fetch(new URL("/.well-known/mcp/server-card.json", base)).then((r) => r.json());
   assert.deepEqual(names(card.tools), names(first.tools));
   assert.ok(names(first.tools).includes("discover_clis"));
+  const search = await client.callTool({ name: "discover_clis", arguments: { task: "docker hub", limit: 3 } });
+  assert.equal(search.structuredContent.status, "candidates");
+  assert.equal(search.structuredContent.candidates[0].slug, "docker-hub");
+  const detail = await client.callTool(search.structuredContent.nextTool);
+  assert.equal(detail.structuredContent.slug, "docker-hub");
+  assert.equal(detail.structuredContent.evidenceStatus, "catalog_metadata_only");
+  const missing = await client.callTool({ name: "get_cli_details", arguments: { slug: "clirank-release-smoke-missing" } });
+  assert.equal(missing.isError, true);
+  assert.equal(missing.structuredContent.recoveryTool, "discover_clis");
   assert.deepEqual(await fetch(new URL("/health", base)).then((r) => r.json()), { status: "ok" });
 });
