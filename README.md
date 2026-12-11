@@ -21,6 +21,10 @@ Use it before an agent picks a third-party API, SDK, SaaS product, or MCP server
 
 The useful loop is simple: discover APIs, read docs for the top result, attempt the integration, then submit a real review with what worked or blocked you.
 
+## Choose a command-line tool
+
+Call `discover_clis` with a concrete task and then call `get_cli_details` with a candidate's exact slug. Both tools return structured MCP data with a JSON text fallback. Discovery results are candidates, not guarantees of task fit; catalog commands have not been verified or executed by the server. Check the publisher and your authorization before installing or running a tool.
+
 ## Fastest install path
 
 For Claude Code:

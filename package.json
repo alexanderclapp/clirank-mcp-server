@@ -1,13 +1,14 @@
 {
   "name": "clirank-mcp-server",
-  "version": "0.7.5",
-  "description": "MCP server for API discovery and recommendations: help Claude Code, Codex, Cursor, Cline, and other coding agents choose APIs with current CLIRank data instead of stale model memory",
+  "version": "0.8.0",
+  "description": "Agent tool discovery and recommendations for APIs and installable CLIs, powered by CLIRank data",
   "type": "module",
   "bin": {
     "clirank-mcp-server": "./dist/index.js"
   },
   "main": "./dist/index.js",
   "scripts": {
+    "test": "npm run build && node --test scripts/cli-discovery.test.mjs",
     "build": "tsc && chmod +x dist/index.js",
     "prepublishOnly": "npm run build",
     "start": "node dist/index.js"
