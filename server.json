@@ -14,16 +14,7 @@
       "version": "0.8.0",
       "transport": {
         "type": "stdio"
-      },
-      "environmentVariables": [
-        {
-          "description": "Override the CLIRank API base URL (defaults to https://clirank.dev/api)",
-          "isRequired": false,
-          "format": "string",
-          "isSecret": false,
-          "name": "CLIRANK_API_URL"
-        }
-      ]
+      }
     }
   ]
 }
