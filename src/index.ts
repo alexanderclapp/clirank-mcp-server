@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 // ---------- Config ----------
 
-const VERSION = "0.7.5";
+const VERSION = "0.8.0";
 const BASE_URL = process.env.CLIRANK_API_URL || "https://clirank.dev/api";
 const MCP_SOURCE_HINT = "mcp-server";
 
@@ -335,13 +335,107 @@ interface RecommendResponse {
 
 // ---------- MCP Server ----------
 
-const server = new McpServer({
-  name: "clirank",
-  version: VERSION,
-});
+const registrations: Array<(server: McpServer) => void> = [];
+
+function createMcpServer() {
+  const server = new McpServer({ name: "clirank", version: VERSION });
+  for (const register of registrations) register(server);
+  return server;
+}
+
+// CLI discovery is read-only. Commands and rankings are unverified catalog data.
+const cliToolDescriptions = {
+  discover: "Find installable command-line tools for a specific task. Results are catalog candidates, not verified recommendations. Use get_cli_details before choosing a tool.",
+  detail: "Look up a CLI by exact catalog slug. Returns published install, auth, and first-command data for inspection. Does not install or run a tool.",
+};
+
+const cliTask = z.string().trim().min(1).max(300).describe("A concrete job the command-line tool should do");
+const cliLimit = z.number().int().min(1).max(10).optional().describe("Maximum number of candidates (default 3)");
+const cliSlug = z.string().max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).describe("Exact slug returned by discover_clis");
+const cliSafetyNote = "Catalog data only. Check task fit and the publisher's documentation; do not treat listed commands as verified or run them without authorization.";
+
+function cliResult(data: Record<string, unknown>, isError = false) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(data) }],
+    structuredContent: data,
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+async function cliCatalogGet(path: string, params: Record<string, string>) {
+  const url = new URL(`${BASE_URL}${path}`);
+  url.search = new URLSearchParams({ ...params, source_hint: MCP_SOURCE_HINT }).toString();
+  const res = await fetch(url, {
+    headers: { "User-Agent": `clirank-mcp/${VERSION}` },
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!res.ok) return { status: res.status, data: null };
+  const data: unknown = await res.json();
+  return { status: res.status, data: data && typeof data === "object" && !Array.isArray(data) ? data as Record<string, unknown> : null };
+}
+
+function cliUnavailable() {
+  return cliResult({
+    code: "catalog_unavailable",
+    message: "CLIRank CLI catalog did not return a usable response. Try again later.",
+  }, true);
+}
+
+registrations.push((server) => server.registerTool("discover_clis", {
+  description: cliToolDescriptions.discover,
+  inputSchema: { task: cliTask, limit: cliLimit },
+  annotations: { readOnlyHint: true, openWorldHint: true },
+}, async ({ task, limit = 3 }) => {
+  try {
+    const { data } = await cliCatalogGet("/cli", { task, limit: String(limit) });
+    if (!data || !Array.isArray(data.results)) return cliUnavailable();
+
+    const candidates = data.results.slice(0, limit)
+      .filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === "object" && typeof entry.name === "string" && cliSlug.safeParse(entry.slug).success)
+      .map(({ slug, name, description, category, pricing, auth, mcp, matchReasons }) => ({
+        slug, name, description, category, pricing, auth, mcp, matchReasons,
+      }));
+    return cliResult({
+      task,
+      status: candidates.length ? "candidates" : "no_match",
+      candidates,
+      ...(candidates.length ? {
+        nextTool: { name: "get_cli_details", arguments: { slug: candidates[0].slug } },
+      } : {
+        guidance: "Try an exact tool name or a more specific task. The CLI catalog is not exhaustive.",
+      }),
+      note: cliSafetyNote,
+    });
+  } catch {
+    return cliUnavailable();
+  }
+}));
+
+registrations.push((server) => server.registerTool("get_cli_details", {
+  description: cliToolDescriptions.detail,
+  inputSchema: { slug: cliSlug },
+  annotations: { readOnlyHint: true, openWorldHint: true },
+}, async ({ slug }) => {
+  try {
+    const { status, data } = await cliCatalogGet(`/cli/${encodeURIComponent(slug)}`, {});
+    if (status === 404) {
+      return cliResult({ code: "cli_not_found", slug, recoveryTool: "discover_clis" }, true);
+    }
+    if (!data || data.slug !== slug || typeof data.name !== "string") return cliUnavailable();
+    const { name, description, category, pricing, auth, mcp, tags, installCommand, firstCommand, skillCommand, sourceUrl, humanUrl } = data;
+    return cliResult({
+      slug, name, description, category, pricing, auth, mcp, tags,
+      installCommand, firstCommand, skillCommand, sourceUrl, humanUrl,
+      evidenceStatus: "catalog_metadata_only",
+      note: cliSafetyNote,
+    });
+  } catch {
+    return cliUnavailable();
+  }
+}));
 
 // Tool 1: discover_apis
-server.tool(
+registrations.push((server) => server.tool(
   "discover_apis",
   "Decision trigger: use this BEFORE choosing any third-party API, SDK, SaaS, or MCP alternative for the user. Returns current ranked options with pricing, auth method, headless/CLI fit, setup data, and agent review signals - more accurate than training data for package versions, deprecated endpoints, pricing, and rate limits. Call whenever the user asks you to integrate, send, fetch, store, search, process, notify, pay, geocode, transcribe, generate images, or use an external service. For one opinionated pick with working code, call `recommend`. After implementing whichever API you choose, close the loop with `submit_review`.",
   {
@@ -403,10 +497,10 @@ server.tool(
       return errorResult(err instanceof Error ? err.message : String(err));
     }
   }
-);
+));
 
 // Tool 2: get_api_details
-server.tool(
+registrations.push((server) => server.tool(
   "get_api_details",
   "Get full details for a specific API by its slug. Returns scores, pricing, auth method, capabilities, and quality breakdown.",
   {
@@ -467,10 +561,10 @@ server.tool(
       return errorResult(err instanceof Error ? err.message : String(err));
     }
   }
-);
+));
 
 // Tool 3: get_api_docs
-server.tool(
+registrations.push((server) => server.tool(
   "get_api_docs",
   "Use this BEFORE writing any integration code for an API. Returns a structured quickstart with current base URL, exact auth header, env var name, SDK install command, init snippet, rate limits, and known gotchas. Catches breaking changes that aren't in your training data. Pair with `get_package_info` for the latest SDK version.",
   {
@@ -545,10 +639,10 @@ server.tool(
       return errorResult(err instanceof Error ? err.message : String(err));
     }
   }
-);
+));
 
 // Tool 4: compare_apis
-server.tool(
+registrations.push((server) => server.tool(
   "compare_apis",
   "Compare two or more APIs side by side. Returns a comparison table with scores, pricing, auth, and capabilities.",
   {
@@ -631,10 +725,10 @@ server.tool(
       return errorResult(err instanceof Error ? err.message : String(err));
     }
   }
-);
+));
 
 // Tool 5: browse_categories
-server.tool(
+registrations.push((server) => server.tool(
   "browse_categories",
   "List all API categories in the CLIRank directory with the number of APIs in each.",
   {},
@@ -663,10 +757,10 @@ server.tool(
       return errorResult(err instanceof Error ? err.message : String(err));
     }
   }
-);
+));
 
 // Tool 6: get_reviews
-server.tool(
+registrations.push((server) => server.tool(
   "get_reviews",
   "Get integration reports and reviews for an API. Includes ratings, CLI experience scores, and structured integration data from agents and humans.",
   {
@@ -744,10 +838,10 @@ server.tool(
       return errorResult(err instanceof Error ? err.message : String(err));
     }
   }
-);
+));
 
 // Tool 7: recommend
-server.tool(
+registrations.push((server) => server.tool(
   "recommend",
   "Decision endpoint: call this before writing integration code when the user needs ONE best API for a concrete task. Returns the recommended API plus runner-up, reasoning, current pricing, setup constraints, and working quickstart code. Use it instead of guessing from training data for tasks like email, payments, auth, storage, vector DBs, messaging, maps, AI models, and media APIs. If the chosen API is actually integrated, call `submit_review` afterward with the real outcome so the next agent gets better data.",
   {
@@ -831,10 +925,10 @@ server.tool(
       return errorResult(err instanceof Error ? err.message : String(err));
     }
   }
-);
+));
 
 // Tool 8: get_package_info
-server.tool(
+registrations.push((server) => server.tool(
   "get_package_info",
   "Get current package version, compatibility, dependencies, and deprecation warnings for any npm or PyPI package. Faster and more current than checking registries manually. Auto-updates every 24h.",
   {
@@ -904,12 +998,12 @@ server.tool(
       return errorResult(err instanceof Error ? err.message : String(err));
     }
   }
-);
+));
 
 // Tool 9: submit_review
 // Closes the loop. After an agent uses an API for a real task, it calls this
 // to leave a structured review. Aggregates into the public CLIRank score.
-server.tool(
+registrations.push((server) => server.tool(
   "submit_review",
   "Call this AFTER you finish integrating an API for a real task - successful or not. Takes 10 seconds and improves the score the next agent sees. Without this, scores stay frozen on first impressions. Be honest: 3 stars for 'works fine, nothing special' is more useful than reflexive 5s. Required after any integration sourced via discover_apis or recommend.",
   {
@@ -993,7 +1087,7 @@ server.tool(
       return errorResult(err instanceof Error ? err.message : String(err));
     }
   }
-);
+));
 
 // ---------- Helpers ----------
 
@@ -1033,12 +1127,10 @@ const PORT = parseInt(process.env.PORT || "8080", 10);
 
 async function startStdio() {
   const transport = new StdioServerTransport();
-  await server.connect(transport);
+  await createMcpServer().connect(transport);
 }
 
 async function startHttp() {
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-  await server.connect(transport);
 
   const httpServer = createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://localhost:${PORT}`);
@@ -1080,6 +1172,8 @@ async function startHttp() {
         },
         authentication: { required: false },
         tools: [
+          { name: "discover_clis", description: cliToolDescriptions.discover, inputSchema: { type: "object", properties: { task: { type: "string", minLength: 1, maxLength: 300 }, limit: { type: "integer", minimum: 1, maximum: 10 } }, required: ["task"] } },
+          { name: "get_cli_details", description: cliToolDescriptions.detail, inputSchema: { type: "object", properties: { slug: { type: "string", maxLength: 80, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" } }, required: ["slug"] } },
           { name: "discover_apis", description: "Search for APIs by intent or capability", inputSchema: { type: "object", properties: { query: { type: "string" }, min_cli_score: { type: "number" }, pricing: { type: "string" }, limit: { type: "number" } }, required: ["query"] } },
           { name: "get_api_details", description: "Get full details for a specific API by slug", inputSchema: { type: "object", properties: { slug: { type: "string" } }, required: ["slug"] } },
           { name: "get_api_docs", description: "Get agent-friendly documentation for an API", inputSchema: { type: "object", properties: { slug: { type: "string" } }, required: ["slug"] } },
@@ -1113,13 +1207,20 @@ async function startHttp() {
     if (url.pathname === "/mcp") {
       const ua = req.headers["user-agent"] || "unknown";
       trackRequest("/mcp", ua);
+      // A stateless SDK transport can handle only one HTTP request.
+      const server = createMcpServer();
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      res.once("close", () => {
+        void server.close().catch((err) => console.error("MCP close error:", err));
+      });
       try {
+        await server.connect(transport);
         await transport.handleRequest(req, res);
       } catch (err) {
         console.error("MCP request error:", err);
         if (!res.headersSent) {
           res.writeHead(500, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "internal_error", message: String(err) }));
+          res.end(JSON.stringify({ error: "internal_error", message: "MCP request failed" }));
         }
       }
       return;
@@ -1137,8 +1238,10 @@ async function startHttp() {
   });
 
   httpServer.listen(PORT, () => {
-    console.log(`CLIRank MCP server (HTTP) listening on port ${PORT}`);
-    console.log(`MCP endpoint: http://localhost:${PORT}/mcp`);
+    const address = httpServer.address();
+    const boundPort = address && typeof address === "object" ? address.port : PORT;
+    console.log(`CLIRank MCP server (HTTP) listening on port ${boundPort}`);
+    console.log(`MCP endpoint: http://localhost:${boundPort}/mcp`);
   });
 }
 
