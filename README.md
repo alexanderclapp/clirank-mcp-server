@@ -185,13 +185,13 @@ npx -y clirank-mcp-server@latest
 
 ## Hosted MCP endpoint
 
-Hosted MCP is not passing our connection check. Use the [no-install JSON API example](#try-clirank-in-30-seconds-no-install) or the stdio install above instead. The hosted endpoint is listed here for reference:
+For clients that support Streamable HTTP MCP, use the hosted endpoint. It requires no CLIRank API key or local install:
 
 ```text
 https://clirank-mcp.fly.dev/mcp
 ```
 
-For most coding agents, the stdio `npx -y clirank-mcp-server@latest` install is still the most compatible path.
+To verify your connection, have your agent call `recommend` for `send transactional emails`, then `get_api_docs` for the returned slug. This reads CLIRank's recommendation and setup guide; it does not send an email. If your client does not support remote MCP, use the [no-install JSON API example](#try-clirank-in-30-seconds-no-install) or the stdio install above.
 
 ## Agent activation rule
 
