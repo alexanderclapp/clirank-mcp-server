@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { createServer } from "node:http";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,14 @@ import { join } from "node:path";
 const VERSION = "0.8.0";
 const BASE_URL = process.env.CLIRANK_API_URL || "https://clirank.dev/api";
 const MCP_SOURCE_HINT = "mcp-server";
+// Monitoring labels affect only read-only upstream attribution, never tool authorization.
+const MONITOR_UA = "CLIRank daily growth monitor";
+const monitorRequestContext = new AsyncLocalStorage();
+function readAttribution() {
+    return monitorRequestContext.getStore() === true
+        ? { source: "cron-regression", userAgent: MONITOR_UA, monitor: true }
+        : { source: MCP_SOURCE_HINT, userAgent: `clirank-mcp/${VERSION}`, monitor: false };
+}
 // ---------- First-run marker ----------
 const CONFIG_DIR = join(homedir(), ".clirank");
 const FIRST_RUN_MARKER = join(CONFIG_DIR, "installed");
@@ -29,15 +38,16 @@ function markFirstRun() {
 // ---------- HTTP helpers ----------
 async function apiGet(path, params = {}) {
     const url = new URL(`${BASE_URL}${path}`);
-    if (params.source_hint === undefined) {
-        url.searchParams.set("source_hint", MCP_SOURCE_HINT);
-    }
+    const attribution = readAttribution();
+    url.searchParams.set("source_hint", attribution.source);
     for (const [k, v] of Object.entries(params)) {
         if (v !== undefined && v !== "")
             url.searchParams.set(k, v);
     }
+    if (attribution.monitor)
+        url.searchParams.set("source_hint", attribution.source);
     const res = await fetch(url.toString(), {
-        headers: { "User-Agent": `clirank-mcp/${VERSION}` },
+        headers: { "User-Agent": attribution.userAgent },
     });
     if (!res.ok) {
         const body = await res.text().catch(() => "");
@@ -162,9 +172,10 @@ function cliResult(data, isError = false) {
 }
 async function cliCatalogGet(path, params) {
     const url = new URL(`${BASE_URL}${path}`);
-    url.search = new URLSearchParams({ ...params, source_hint: MCP_SOURCE_HINT }).toString();
+    const attribution = readAttribution();
+    url.search = new URLSearchParams({ ...params, source_hint: attribution.source }).toString();
     const res = await fetch(url, {
-        headers: { "User-Agent": `clirank-mcp/${VERSION}` },
+        headers: { "User-Agent": attribution.userAgent },
         signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok)
@@ -889,7 +900,9 @@ async function startHttp() {
         // MCP endpoint - all methods handled by transport
         if (url.pathname === "/mcp") {
             const ua = req.headers["user-agent"] || "unknown";
-            trackRequest("/mcp", ua);
+            const isMonitor = ua === MONITOR_UA;
+            if (!isMonitor)
+                trackRequest("/mcp", ua);
             // A stateless SDK transport can handle only one HTTP request.
             const server = createMcpServer();
             const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
@@ -898,7 +911,7 @@ async function startHttp() {
             });
             try {
                 await server.connect(transport);
-                await transport.handleRequest(req, res);
+                await monitorRequestContext.run(isMonitor, () => transport.handleRequest(req, res));
             }
             catch (err) {
                 console.error("MCP request error:", err);

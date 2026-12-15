@@ -84,8 +84,10 @@ test("hosted MCP supports multiple consecutive HTTP requests and matches its car
   const { spawn } = await import("node:child_process");
   const { createInterface } = await import("node:readline");
   const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+  const upstreamRequests = [];
   const fixture = createServer((req, res) => {
-    const { pathname } = new URL(req.url, "http://localhost");
+    const { pathname, searchParams } = new URL(req.url, "http://localhost");
+    upstreamRequests.push({ source: searchParams.get("source_hint"), userAgent: req.headers["user-agent"] });
     const record = { slug: "docker-hub", name: "Docker Hub", installCommand: "fixture only" };
     const catalog = {
       "/api/cli": { results: [record] },
@@ -132,5 +134,18 @@ test("hosted MCP supports multiple consecutive HTTP requests and matches its car
   const missing = await client.callTool({ name: "get_cli_details", arguments: { slug: "clirank-release-smoke-missing" } });
   assert.equal(missing.isError, true);
   assert.equal(missing.structuredContent.recoveryTool, "discover_clis");
+  const monitor = new Client({ name: "release-smoke-test", version: "1.0.0" });
+  t.after(() => monitor.close());
+  await monitor.connect(new StreamableHTTPClientTransport(new URL("/mcp", base), {
+    requestInit: { headers: { "User-Agent": "CLIRank daily growth monitor" } },
+  }));
+  const probe = { name: "get_cli_details", arguments: { slug: "docker-hub" } };
+  const last = upstreamRequests.length;
+  const outcomes = await Promise.all([monitor.callTool(probe), client.callTool(probe)]);
+  assert.ok(outcomes.every(({ structuredContent }) => structuredContent.slug === "docker-hub"));
+  const attributions = upstreamRequests.slice(last);
+  assert.equal(attributions.length, 2);
+  assert.ok(attributions.some(({ source, userAgent }) => source === "cron-regression" && userAgent === "CLIRank daily growth monitor"));
+  assert.ok(attributions.some(({ source, userAgent }) => source === "mcp-server" && /^clirank-mcp\//.test(userAgent)));
   assert.deepEqual(await fetch(new URL("/health", base)).then((r) => r.json()), { status: "ok" });
 });

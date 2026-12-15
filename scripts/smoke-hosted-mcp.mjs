@@ -4,7 +4,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 const endpoint = new URL(process.argv[2] ?? "https://clirank-mcp.fly.dev/mcp");
 const client = new Client({ name: "clirank-release-smoke", version: "1.0.0" });
-const transport = new StreamableHTTPClientTransport(endpoint);
+const transport = new StreamableHTTPClientTransport(endpoint, {
+  requestInit: { headers: { "User-Agent": "CLIRank daily growth monitor" } },
+});
 const options = { timeout: 15_000 };
 try {
   await client.connect(transport, options);

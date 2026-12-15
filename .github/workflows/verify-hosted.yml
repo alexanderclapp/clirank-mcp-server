@@ -1,0 +1,48 @@
+name: Verify hosted MCP image
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - "package*.json"
+      - "dist/**"
+      - "src/**"
+      - "scripts/**"
+      - ".github/workflows/verify-hosted.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-hosted-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-hosted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Test the exact reviewed candidate rather than an implicit merge commit.
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install the locked client and test the TypeScript build
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          git diff --exit-code -- dist
+      - name: Build and verify the hosted Linux/amd64 image
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --tag clirank-mcp-verify .
+          docker image inspect clirank-mcp-verify --format '{{.Id}} {{.Os}}/{{.Architecture}}'
+          docker run --detach --name clirank-mcp-verify --publish 127.0.0.1:18080:8080 clirank-mcp-verify
+          trap 'docker logs clirank-mcp-verify; docker rm -f clirank-mcp-verify' EXIT
+          curl --silent --show-error --fail --retry 20 --retry-connrefused --retry-delay 1 --max-time 4 http://127.0.0.1:18080/health
+          docker exec clirank-mcp-verify node --version
+          node scripts/smoke-hosted-mcp.mjs http://127.0.0.1:18080/mcp
+          node scripts/smoke-hosted-decision.mjs http://127.0.0.1:18080/mcp
