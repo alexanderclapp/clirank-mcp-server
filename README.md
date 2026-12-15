@@ -4,6 +4,20 @@ CLIRank is an MCP server for API discovery, API recommendations, and agent-reada
 
 The server connects to `https://clirank.dev/api`, requires no CLIRank API key, and is designed to be called before an agent installs an SDK or writes third-party integration code.
 
+## Try CLIRank in 30 seconds, no install
+
+Before your agent chooses an API, ask CLIRank for a recommendation and then read the matched setup guide. The public JSON API needs no CLIRank key or MCP setup. This example only reads CLIRank; it does not send an email, create an account, or test a vendor.
+
+1. [Recommend an API for sending transactional email](https://clirank.dev/api/recommend?task=send%20transactional%20emails&source_hint=github-mcp-readme-rest). Read `recommendation.slug` from the response.
+2. [Read the quickstart for that API](https://clirank.dev/api/docs?slug=resend-api&source_hint=github-mcp-readme-rest). This link uses `resend-api` as an example; substitute the slug you actually got. If no recommendation is returned, ask for a more specific task instead of assuming a match.
+
+Paste this into a coding agent, including one without MCP:
+
+```text
+Before choosing a transactional email API, GET https://clirank.dev/api/recommend?task=send%20transactional%20emails&source_hint=github-mcp-readme-rest
+Then GET https://clirank.dev/api/docs?slug=<recommendation.slug>&source_hint=github-mcp-readme-rest with the returned slug. Tell me the fit, auth and setup requirements, and one limitation before writing code. Don't send an email.
+```
+
 ```bash
 npx -y clirank-mcp-server@latest
 ```
@@ -167,7 +181,7 @@ npx -y clirank-mcp-server@latest
 
 ## Hosted MCP endpoint
 
-If your client supports remote or streamable HTTP MCP servers, you can connect directly without npm:
+Hosted MCP is not passing our connection check. Use the [no-install JSON API example](#try-clirank-in-30-seconds-no-install) or the stdio install above instead. The hosted endpoint is listed here for reference:
 
 ```text
 https://clirank-mcp.fly.dev/mcp
