@@ -29,10 +29,11 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: "24.24.0"
       - name: Install the locked client and test the TypeScript build
         run: |
           npm ci --no-audit --no-fund
+          npm audit --omit=dev --audit-level=high
           npm test
           git diff --exit-code -- dist
       - name: Build and verify the hosted Linux/amd64 image
@@ -42,7 +43,16 @@ jobs:
           docker image inspect clirank-mcp-verify --format '{{.Id}} {{.Os}}/{{.Architecture}}'
           docker run --detach --name clirank-mcp-verify --publish 127.0.0.1:18080:8080 clirank-mcp-verify
           trap 'docker logs clirank-mcp-verify; docker rm -f clirank-mcp-verify' EXIT
-          curl --silent --show-error --fail --retry 20 --retry-connrefused --retry-delay 1 --max-time 4 http://127.0.0.1:18080/health
+          ready=false
+          for _ in {1..25}; do
+            if curl --silent --fail --max-time 2 http://127.0.0.1:18080/health >/dev/null; then
+              ready=true
+              break
+            fi
+            test "$(docker inspect --format '{{.State.Running}}' clirank-mcp-verify)" = true
+            sleep 1
+          done
+          test "$ready" = true
           docker exec clirank-mcp-verify node --version
           node scripts/smoke-hosted-mcp.mjs http://127.0.0.1:18080/mcp
           node scripts/smoke-hosted-decision.mjs http://127.0.0.1:18080/mcp
