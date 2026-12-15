@@ -1,0 +1,138 @@
+name: Publish CLIRank 0.8.0 to the official MCP Registry
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the pinned version after preflight (off = validate only)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: official-mcp-registry-clirank
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_SHA: 3da9487621b5cd6ca40fd89a660e7d76aeab9118
+  SERVER_JSON_SHA256: 60b29aaddc77467e1fec2d4abf68e189578a0dff1b76c44d9122cbdc49fe23a5
+  MCP_SERVER_NAME: io.github.alexanderclapp/clirank
+  MCP_VERSION: "0.8.0"
+  MCP_HOSTED_URL: https://clirank-mcp.fly.dev/mcp
+  MCP_REGISTRY: https://registry.modelcontextprotocol.io
+  MCP_PUBLISHER_VERSION: v1.8.31
+
+jobs:
+  registry:
+    if: github.repository == 'alexanderclapp/clirank-mcp-server' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Verify the exact npm package, GitHub tag, and official namespace
+        id: preflight
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsS --max-time 20 https://registry.npmjs.org/clirank-mcp-server/0.8.0 -o npm-version.json
+          jq -e --arg v "$MCP_VERSION" --arg s "$MCP_SERVER_NAME" '
+            .name == "clirank-mcp-server" and .version == $v and .mcpName == $s and
+            .dist.tarball == ("https://registry.npmjs.org/clirank-mcp-server/-/clirank-mcp-server-" + $v + ".tgz") and
+            (.dist.integrity | startswith("sha512-"))
+          ' npm-version.json >/dev/null
+          curl -fsS --max-time 20 "https://api.github.com/repos/alexanderclapp/clirank-mcp-server/commits/v$MCP_VERSION" -o git-tag.json
+          jq -e --arg sha "$RELEASE_SHA" '.sha == $sha' git-tag.json >/dev/null
+          curl -fsS --max-time 20 "https://raw.githubusercontent.com/alexanderclapp/clirank-mcp-server/$RELEASE_SHA/server.json" -o source-server.json
+          printf '%s  source-server.json\n' "$SERVER_JSON_SHA256" | sha256sum --check
+          jq -e --arg v "$MCP_VERSION" --arg s "$MCP_SERVER_NAME" '
+            .name == $s and .version == $v and
+            .repository.url == "https://github.com/alexanderclapp/clirank-mcp-server" and
+            .packages == [{registryType:"npm", identifier:"clirank-mcp-server", version:$v, transport:{type:"stdio"}}]
+            and (.remotes == null)
+          ' source-server.json >/dev/null
+          jq --arg url "$MCP_HOSTED_URL" '.remotes = [{type:"streamable-http", url:$url}]' source-server.json > server.json
+          versions="$MCP_REGISTRY/v0.1/servers/io.github.alexanderclapp%2Fclirank/versions"
+          curl -fsS --max-time 20 "$versions/latest" -o registry-latest.json
+          jq -e --arg s "$MCP_SERVER_NAME" --arg v "$MCP_VERSION" '
+            .server.name == $s and
+            .server.repository.url == "https://github.com/alexanderclapp/clirank-mcp-server" and
+            (.server.version == "0.2.1" or .server.version == $v) and
+            ._meta["io.modelcontextprotocol.registry/official"].status == "active"
+          ' registry-latest.json >/dev/null
+          status=$(curl -sS --max-time 20 -w '%{http_code}' "$versions/$MCP_VERSION" -o registry-existing.json)
+          case "$status" in
+            404)
+              jq -e '.server.version == "0.2.1"' registry-latest.json >/dev/null
+              echo 'needed=true' >> "$GITHUB_OUTPUT"
+              ;;
+            200)
+              jq -e --slurpfile expected server.json '
+                .server.name == $expected[0].name and
+                .server.version == $expected[0].version and
+                .server.repository == $expected[0].repository and
+                .server.packages == $expected[0].packages and
+                .server.remotes == $expected[0].remotes and
+                ._meta["io.modelcontextprotocol.registry/official"].status == "active"
+              ' registry-existing.json >/dev/null
+              echo 'needed=false' >> "$GITHUB_OUTPUT"
+              echo "Exact active release already exists; no publication is needed."
+              ;;
+            *) echo "Unexpected registry status: $status" >&2; exit 1 ;;
+          esac
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Verify signed publisher and validate the dual-transport payload
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          asset=mcp-publisher_linux_amd64.tar.gz
+          base="https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION"
+          curl -fsSL --max-time 40 "$base/$asset" -o "$asset"
+          curl -fsSL --max-time 20 "$base/$asset.sigstore.json" -o "$asset.sigstore.json"
+          printf '%s  %s\n' ad97f2a32da996c6844e8c3d2b93973a6b1970cb5353cf902c94f7283877c88f "$asset" | sha256sum --check
+          cosign verify-blob --bundle "$asset.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$MCP_PUBLISHER_VERSION" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$asset"
+          tar -xzf "$asset" mcp-publisher
+          ./mcp-publisher validate server.json
+
+      - name: Publish only on explicit dispatch
+        if: inputs.publish && steps.preflight.outputs.needed == 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          ./mcp-publisher login github-oidc --registry="$MCP_REGISTRY"
+          ./mcp-publisher publish server.json
+
+      - name: Verify official version and latest readback
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          versions="$MCP_REGISTRY/v0.1/servers/io.github.alexanderclapp%2Fclirank/versions"
+          for selector in "$MCP_VERSION" latest; do
+            found=false
+            for _ in {1..10}; do
+              if curl -fsS --max-time 6 "$versions/$selector" -o verified.json &&
+                jq -e --slurpfile expected server.json '
+                  .server.name == $expected[0].name and
+                  .server.version == $expected[0].version and
+                  .server.repository == $expected[0].repository and
+                  .server.packages == $expected[0].packages and
+                  .server.remotes == $expected[0].remotes and
+                  ._meta["io.modelcontextprotocol.registry/official"].status == "active"
+                ' verified.json >/dev/null; then
+                found=true
+                break
+              fi
+              sleep 3
+            done
+            test "$found" = true
+            jq -r '.server.name + " " + .server.version + " active"' verified.json
+          done
