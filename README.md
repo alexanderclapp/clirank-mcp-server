@@ -35,6 +35,12 @@ Use it before an agent picks a third-party API, SDK, SaaS product, or MCP server
 
 The useful loop is simple: discover APIs, read docs for the top result, attempt the integration, then submit a real review with what worked or blocked you.
 
+## Check task-specific evidence before choosing
+
+For tools covered by the pilot, open the candidate's `workflowEvidence.url` if returned, or [inspect a public GitHub repository lookup example](https://clirank.dev/api/workflow-evidence?slug=github-api&taskId=public-repo-identity&source_hint=github-mcp-readme-workflow-evidence) directly in the public JSON API. Compare the exact task, API version, endpoint and environment against your needs. The dated public-task observation is separate from documented provider changes; it is not a general reliability score. If the task is untested or blocked, do not infer success. This reads CLIRank only; it does not execute the vendor task.
+
+After a real attempt, [inspect the optional execution-outcome guide](https://clirank.dev/outcome-report-v1.md). Preparation is local; sending requires explicit operator opt-in and confirmation, with no raw prompts, credentials, or customer data. Never submit the example as a real report.
+
 ## Already using a tool that broke?
 
 If a dependency update breaks an existing agent workflow, [request a Release Canary brief](https://clirank.dev/pilots?source_hint=github-mcp-readme-canary#release-canary). For $250 one time, we scope one reproducible failure, check a viable fallback if available, and document the evidence and next step. No production access, ongoing monitoring, or guaranteed recovery. Use a public or sanitized example; leave out credentials and confidential data. Scope and delivery date are agreed before invoicing.
