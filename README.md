@@ -24,6 +24,17 @@ npx -y clirank-mcp-server@latest
 
 Use it before an agent picks a third-party API, SDK, SaaS product, or MCP server. Good searches include transactional email APIs, payment APIs, auth APIs, database APIs, image generation APIs, deployment APIs, LLM APIs, and secrets/compliance APIs.
 
+## Install the API-selection skill (optional)
+
+For coding agents that support [Agent Skills](https://agentskills.io/), use the existing CLIRank decision workflow even without an MCP server. Preview the skill before installing it into the current project:
+
+```bash
+npx skills add alexanderclapp/clirank-mcp-server --list
+npx skills add alexanderclapp/clirank-mcp-server --skill api-selection-with-clirank
+```
+
+[Read the skill source](https://github.com/alexanderclapp/clirank-mcp-server/blob/main/skills/api-selection-with-clirank/SKILL.md) first. The skill makes public, generic task queries to CLIRank; it does not authorize installing providers, sending reviews, or reporting outcomes without explicit approval. The existing [website copy](https://clirank.dev/skill) is also discoverable via `npx skills add https://clirank.dev --list`. Maintainers: keep the GitHub mirror aligned with the canonical website copy; only the frontmatter format and request source hint differ.
+
 ## What it does
 
 - Search 420+ APIs by task or intent.
