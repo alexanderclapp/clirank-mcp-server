@@ -146,6 +146,21 @@ function reviewCloseLoopPrompt(slug, apiName) {
         "If you only read docs and did not run a request, use `evidenceLevel: \"docs-only\"` and do not claim auth or request success.",
     ];
 }
+// A retired entry is useful for recovery, not an integration attempt. Skip the
+// normal first-run and review prompts, which would otherwise suggest trying it.
+function retiredApiResult(name, lifecycle) {
+    const lines = [
+        `## ${name} — Retired`,
+        "",
+        lifecycle.migrationNote,
+        `Retirement date: ${lifecycle.discontinuationDate}`,
+        "Unavailable for new integrations. Historical catalog scores and pricing do not apply to a replacement.",
+        `Official migration notice: ${lifecycle.officialNotice}`,
+    ];
+    if (lifecycle.replacementDocs)
+        lines.push(`Current platform documentation: ${lifecycle.replacementDocs}`);
+    return { content: [{ type: "text", text: lines.join("\n") + FEEDBACK_FOOTER }] };
+}
 // ---------- MCP Server ----------
 const registrations = [];
 function createMcpServer() {
@@ -302,11 +317,21 @@ registrations.push((server) => server.tool("get_api_details", "Get full details 
     try {
         // Fetch the API via the apis endpoint with name search
         const data = await apiGet("/apis", { q: slug, limit: "5" });
-        // Try exact slug match first, then closest match
-        const api = data.apis.find(a => slugify(a.name) === slug) || data.apis[0];
+        // The collection searches names, not canonical slugs. If a hyphenated
+        // slug does not match, try the space-separated name, requiring exact identity.
+        let api = data.apis.find(a => slugify(a.name) === slug);
+        if (!api && /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(slug)) {
+            const normalized = await apiGet("/apis", { q: slug.replace(/-/g, " "), limit: "5" });
+            api = normalized.apis.find(a => slugify(a.name) === slug);
+        }
+        else if (!api) {
+            api = data.apis[0];
+        }
         if (!api) {
             return errorResult(`No API found with slug "${slug}". Use discover_apis to search.`);
         }
+        if (api.lifecycle?.status === "retired")
+            return retiredApiResult(api.name, api.lifecycle);
         const lines = [
             `## ${api.name}`,
             "",
@@ -353,6 +378,8 @@ registrations.push((server) => server.tool("get_api_docs", "Use this BEFORE writ
 }, async ({ slug }) => {
     try {
         const data = await apiGet("/docs", { slug });
+        if (data.lifecycle?.status === "retired")
+            return retiredApiResult(data.api.name, data.lifecycle);
         const lines = [
             `## ${data.api.name} - Agent Docs`,
             "",
