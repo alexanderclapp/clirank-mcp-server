@@ -9,7 +9,7 @@ The server connects to `https://clirank.dev/api`, requires no CLIRank API key, a
 Before your agent chooses an API, ask CLIRank for a recommendation and then read the matched setup guide. The public JSON API needs no CLIRank key or MCP setup. This example only reads CLIRank; it does not send an email, create an account, or test a vendor.
 
 1. [Recommend an API for sending transactional email](https://clirank.dev/api/recommend?task=send%20transactional%20emails&source_hint=github-mcp-readme-rest). Read `recommendation.slug` from the response.
-2. [Read the quickstart for that API](https://clirank.dev/api/docs?slug=resend-api&source_hint=github-mcp-readme-rest). This link uses `resend-api` as an example; substitute the slug you actually got. If no recommendation is returned, ask for a more specific task instead of assuming a match.
+2. [Read the quickstart for that API](https://clirank.dev/api/docs?slug=resend-api&source_hint=github-mcp-readme-rest). This link uses `resend-api` as an example; substitute the slug you actually got. If no recommendation is returned, use the actual discovery candidates and provider documentation when present; clarify the task only if necessary. A missing recommendation is not evidence that no API meets your requirements.
 
 Paste this into a coding agent, including one without MCP:
 
@@ -236,7 +236,7 @@ Inputs:
 
 ### `recommend`
 
-Get an opinionated recommendation for a concrete task.
+Get an opinionated recommendation for a concrete task. The current hosted server also preserves discovery candidates and documentation handoffs when no recommendation is supported, including dated provider onboarding notices; incomplete numeric data is not a verified cost or setup estimate.
 
 Good when the agent has to choose one API before writing code.
 
