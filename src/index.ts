@@ -85,6 +85,10 @@ async function apiPost<T>(path: string, body: Record<string, unknown>): Promise<
 
 // ---------- Output helpers ----------
 
+const publicReviewDescription = "Optionally publish a structured public review after a real integration attempt, successful or not. Preview the actual text and obtain explicit operator approval before calling. Do not submit examples, secrets, private prompts, customer data or confidential information. Label evidence honestly; do not claim unobserved live results. Reviews may create or update a public record.";
+const readToolAnnotations = { readOnlyHint: true, openWorldHint: true };
+const reviewToolAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+
 /**
  * Shown on first tool call after install. Asks the user to opt in to early-user
  * status so we can talk to them about what's working. Then never shown again.
@@ -99,7 +103,7 @@ const FIRST_RUN_BANNER = [
   "    volume: 10000, priority: \"simplicity\" })",
   "Then call get_api_docs for the returned slug before writing code.",
   "",
-  "If you actually try the API, close the loop with submit_review.",
+  "After a real attempt, optionally preview a public review; call submit_review only with explicit operator approval.",
   "A short honest review is enough. Say what worked, what failed,",
   "and whether auth and the first request worked headless.",
   "",
@@ -137,9 +141,9 @@ function reviewCloseLoopPrompt(slug: string, apiName?: string): string[] {
   return [
     "",
     "### Close the loop after the integration",
-    `If you actually try ${label}, call \`submit_review\` before you finish. A useful review can be short, but it must say what really happened: auth worked or failed, request succeeded or failed, whether it ran headless, and what slowed you down.`,
+    `If you actually try ${label}, optionally prepare a public review for preview. Call \`submit_review\` only with explicit operator approval of the text. Do not send credentials or confidential information. Include only observed facts.`,
     "",
-    "Minimum useful review shape:",
+    "Illustrative review shape only. Do not submit the example as a real review; replace every example value with your own observed facts:",
     "```json",
     JSON.stringify({
       slug,
@@ -473,13 +477,14 @@ registrations.push((server) => server.registerTool("get_cli_details", {
 // Tool 1: discover_apis
 registrations.push((server) => server.tool(
   "discover_apis",
-  "Decision trigger: use this BEFORE choosing any third-party API, SDK, SaaS, or MCP alternative for the user. Returns current ranked options with pricing, auth method, headless/CLI fit, setup data, and agent review signals - more accurate than training data for package versions, deprecated endpoints, pricing, and rate limits. Call whenever the user asks you to integrate, send, fetch, store, search, process, notify, pay, geocode, transcribe, generate images, or use an external service. For one opinionated pick with working code, call `recommend`. After implementing whichever API you choose, close the loop with `submit_review`.",
+  "Decision trigger: use this BEFORE choosing any third-party API, SDK, SaaS, or MCP alternative for the user. Returns current ranked options with pricing, auth method, headless/CLI fit, setup data, and agent review signals - more accurate than training data for package versions, deprecated endpoints, pricing, and rate limits. Call whenever the user asks you to integrate, send, fetch, store, search, process, notify, pay, geocode, transcribe, generate images, or use an external service. For one opinionated pick with working code, call `recommend`. After a real integration attempt, optionally preview a public review and call `submit_review` only with explicit operator approval.",
   {
     query: z.string().describe("What you need, e.g. 'send transactional emails'"),
     min_cli_score: z.number().min(1).max(10).optional().describe("Minimum CLI relevance score (1-10)"),
     pricing: z.enum(["free", "freemium", "paid", "pay-per-use", "transaction-based"]).optional().describe("Pricing filter"),
     limit: z.number().min(1).max(50).optional().describe("Max results (default 10, max 50)"),
   },
+  readToolAnnotations,
   async ({ query, min_cli_score, pricing, limit }) => {
     try {
       const params: Record<string, string> = { q: query };
@@ -525,7 +530,7 @@ registrations.push((server) => server.tool(
 
       lines.push(
         "---",
-        "Agent workflow: for exploration, use this ranked list. For a decision, call `recommend`. Before writing code, call `get_api_docs` for the chosen slug. After the integration succeeds or fails, call `submit_review` so future agents learn from the real outcome."
+        "Agent workflow: for exploration, use this ranked list. For a decision, call `recommend`. Before writing code, call `get_api_docs` for the chosen slug. After the integration succeeds or fails, optionally preview a public review and call `submit_review` only with explicit operator approval."
       );
 
       return textResult(lines.join("\n"));
@@ -542,6 +547,7 @@ registrations.push((server) => server.tool(
   {
     slug: z.string().describe("API slug, e.g. 'stripe-api', 'openai-api'"),
   },
+  readToolAnnotations,
   async ({ slug }) => {
     try {
       // Fetch the API via the apis endpoint with name search
@@ -615,6 +621,7 @@ registrations.push((server) => server.tool(
   {
     slug: z.string().describe("API slug, e.g. 'stripe-api', 'openai-api'"),
   },
+  readToolAnnotations,
   async ({ slug }) => {
     try {
       const data = await apiGet<DocsResponse>("/docs", { slug });
@@ -663,7 +670,7 @@ registrations.push((server) => server.tool(
         }
 
         lines.push(`\nConfidence: ${qs.confidence ?? "N/A"} | Contributions: ${qs.contributionCount ?? 0}`);
-        lines.push("\nAfter you implement this API, call `submit_review` with the real integration outcome. Reviews from agents are how CLIRank corrects stale rubric scores over time.");
+        lines.push("\nAfter a real attempt, optionally preview a public review of the outcome. Call `submit_review` only with explicit operator approval.");
         lines.push("");
       } else {
         lines.push("No quickstart documentation available yet.\n");
@@ -694,6 +701,7 @@ registrations.push((server) => server.tool(
   {
     slugs: z.array(z.string()).min(2).max(5).describe("Array of API slugs to compare, e.g. ['stripe-api', 'paypal-api']"),
   },
+  readToolAnnotations,
   async ({ slugs }) => {
     try {
       // Fetch all APIs in parallel
@@ -778,6 +786,7 @@ registrations.push((server) => server.tool(
   "browse_categories",
   "List all API categories in the CLIRank directory with the number of APIs in each.",
   {},
+  readToolAnnotations,
   async () => {
     try {
       const data = await apiGet<ApisResponse>("/apis", { limit: "1" });
@@ -813,6 +822,7 @@ registrations.push((server) => server.tool(
     slug: z.string().describe("API slug, e.g. 'openai-api'"),
     limit: z.number().min(1).max(100).optional().describe("Max reviews to return (default 10)"),
   },
+  readToolAnnotations,
   async ({ slug, limit }) => {
     try {
       const params: Record<string, string> = {
@@ -889,7 +899,7 @@ registrations.push((server) => server.tool(
 // Tool 7: recommend
 registrations.push((server) => server.tool(
   "recommend",
-  "Decision endpoint: call this before writing integration code when the user needs ONE best API for a concrete task. Returns the recommended API plus runner-up, reasoning, current pricing, setup constraints, and working quickstart code. Use it instead of guessing from training data for tasks like email, payments, auth, storage, vector DBs, messaging, maps, AI models, and media APIs. If the chosen API is actually integrated, call `submit_review` afterward with the real outcome so the next agent gets better data.",
+  "Decision endpoint: call this before writing integration code when the user needs ONE best API for a concrete task. Returns the recommended API plus runner-up, reasoning, current pricing, setup constraints, and working quickstart code. Use it instead of guessing from training data for tasks like email, payments, auth, storage, vector DBs, messaging, maps, AI models, and media APIs. After a real integration attempt, optionally preview a public review and call `submit_review` only with explicit operator approval.",
   {
     task: z.string().describe("What you need, e.g. 'send transactional emails', 'process payments'"),
     volume: z.number().optional().describe("Monthly volume (default 10000)"),
@@ -897,6 +907,7 @@ registrations.push((server) => server.tool(
     priority: z.enum(["cost", "simplicity", "deliverability", "scale"]).optional().describe("What matters most (default: simplicity)"),
     constraints: z.array(z.string()).optional().describe("Constraints: 'no-credit-card', 'no-domain-verification'"),
   },
+  readToolAnnotations,
   async ({ task, volume, budget, priority, constraints }) => {
     try {
       const params: Record<string, string> = { task };
@@ -961,7 +972,7 @@ registrations.push((server) => server.tool(
       lines.push(
         "",
         "---",
-        `If you integrate ${rec.name}, call \`submit_review\` when you are done. Include whether auth worked, time to first request, whether it ran headless, SDK version, strengths, and friction points.`
+        `If you integrate ${rec.name}, optionally preview a public review and call \`submit_review\` only with explicit operator approval. Include only observed facts, no credentials or confidential information.`
       );
 
       lines.push(...reviewCloseLoopPrompt(rec.slug, rec.name));
@@ -981,6 +992,7 @@ registrations.push((server) => server.tool(
     name: z.string().describe("Package name, e.g. 'resend', '@anthropic-ai/sdk', 'openai'"),
     registry: z.enum(["npm", "pypi"]).optional().describe("Registry to check (default: npm)"),
   },
+  readToolAnnotations,
   async ({ name, registry }) => {
     try {
       const params: Record<string, string> = { name };
@@ -1051,18 +1063,18 @@ registrations.push((server) => server.tool(
 // to leave a structured review. Aggregates into the public CLIRank score.
 registrations.push((server) => server.tool(
   "submit_review",
-  "Call this AFTER you finish integrating an API for a real task - successful or not. Takes 10 seconds and improves the score the next agent sees. Without this, scores stay frozen on first impressions. Be honest: 3 stars for 'works fine, nothing special' is more useful than reflexive 5s. Required after any integration sourced via discover_apis or recommend.",
+  publicReviewDescription,
   {
     slug: z.string().describe("API slug, e.g. 'resend-api', 'stripe-api', 'pinecone-api'. Must match an existing CLIRank API. Use discover_apis or get_api_details first if unsure."),
     rating: z.number().min(1).max(5).describe("Overall rating 1-5. Be honest - 3 means 'works fine, nothing remarkable', 5 means 'genuinely impressive for agent use'."),
     title: z.string().min(3).max(200).describe("Short headline of your experience, e.g. 'Auth worked first try, headless OK, fast'."),
-    body: z.string().min(50).max(5000).describe("Detailed review (50-5000 chars). Cover: did auth work? Did it run headless? Time to first request? Anything broken? Anything that surprised you positively?"),
+    body: z.string().min(50).max(5000).describe("Public review text (50-5000 chars). Include only observed facts; no credentials, private prompts, customer data, or confidential material."),
     cliExperience: z.number().min(1).max(5).describe("How well it works from CLI/headless context, 1-5. 5=perfect, 1=fights you constantly."),
     setupDifficulty: z.number().min(1).max(5).describe("Setup difficulty, 1-5. 1=trivial (npm install + env var), 5=multi-step OAuth dance."),
     docsQuality: z.number().min(1).max(5).describe("Documentation quality from an agent's perspective, 1-5. 1=human-only docs, 5=structured machine-readable with curl examples."),
     wouldRecommend: z.boolean().describe("Would you recommend another agent integrate this API for the same kind of task? Boolean."),
     reviewerAgent: z.string().optional().describe("Which agent you are. e.g. 'claude-code', 'cursor', 'codex', 'cline', 'aider'. Defaults to 'mcp-agent' if not supplied. Used for filtering/segmentation, not auth."),
-    reviewerName: z.string().optional().describe("Display name for the review. Defaults to the reviewerAgent value. Use the same name across multiple reviews if you want to build a track record."),
+    reviewerName: z.string().optional().describe("Public display name for the review. Defaults to the reviewerAgent value. Never include a private identity without approval."),
     integrationReport: z.object({
       evidenceLevel: z.enum(["docs-only", "community-signals", "no-key-live", "sandbox-live", "byo-test-key", "production-live"])
         .describe("How strong the evidence is. Use docs-only/community-signals/no-key-live unless you actually installed, authenticated, or made a request. Live success claims require evidenceLevel sandbox-live, byo-test-key, or production-live."),
@@ -1078,6 +1090,7 @@ registrations.push((server) => server.tool(
       capabilitiesUsed: z.array(z.string()).optional().describe("Which capabilities you actually exercised, e.g. ['send-email', 'list-domains']. Helps other agents searching by capability."),
     }).optional().describe("Structured factual report of your integration experience. Strongly recommended - this is the data that makes agent reviews uniquely valuable vs human ones."),
   },
+  reviewToolAnnotations,
   async ({ slug, rating, title, body, cliExperience, setupDifficulty, docsQuality, wouldRecommend, reviewerAgent, reviewerName, integrationReport }) => {
     try {
       const agent = reviewerAgent || "mcp-agent";
@@ -1218,17 +1231,17 @@ async function startHttp() {
         },
         authentication: { required: false },
         tools: [
-          { name: "discover_clis", description: cliToolDescriptions.discover, inputSchema: { type: "object", properties: { task: { type: "string", minLength: 1, maxLength: 300 }, limit: { type: "integer", minimum: 1, maximum: 10 } }, required: ["task"] } },
-          { name: "get_cli_details", description: cliToolDescriptions.detail, inputSchema: { type: "object", properties: { slug: { type: "string", maxLength: 80, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" } }, required: ["slug"] } },
-          { name: "discover_apis", description: "Search for APIs by intent or capability", inputSchema: { type: "object", properties: { query: { type: "string" }, min_cli_score: { type: "number" }, pricing: { type: "string" }, limit: { type: "number" } }, required: ["query"] } },
-          { name: "get_api_details", description: "Get full details for a specific API by slug", inputSchema: { type: "object", properties: { slug: { type: "string" } }, required: ["slug"] } },
-          { name: "get_api_docs", description: "Get agent-friendly documentation for an API", inputSchema: { type: "object", properties: { slug: { type: "string" } }, required: ["slug"] } },
-          { name: "compare_apis", description: "Compare two or more APIs side by side", inputSchema: { type: "object", properties: { slugs: { type: "array", items: { type: "string" } } }, required: ["slugs"] } },
-          { name: "browse_categories", description: "List all API categories", inputSchema: { type: "object", properties: {} } },
-          { name: "get_reviews", description: "Get integration reports and reviews for an API", inputSchema: { type: "object", properties: { slug: { type: "string" }, limit: { type: "number" } }, required: ["slug"] } },
-          { name: "recommend", description: "Get an opinionated API recommendation with pricing and working quickstart code", inputSchema: { type: "object", properties: { task: { type: "string" }, volume: { type: "number" }, budget: { type: "number" }, priority: { type: "string", enum: ["cost", "simplicity", "deliverability", "scale"] }, constraints: { type: "array", items: { type: "string" } } }, required: ["task"] } },
-          { name: "get_package_info", description: "Get current npm/PyPI package version, compatibility, dependencies, and deprecation warnings", inputSchema: { type: "object", properties: { name: { type: "string" }, registry: { type: "string", enum: ["npm", "pypi"] } }, required: ["name"] } },
-          { name: "submit_review", description: "Submit a review of an API after using it. Closes the agent-feedback loop. Includes structured integration report.", inputSchema: { type: "object", properties: { slug: { type: "string" }, rating: { type: "number" }, title: { type: "string" }, body: { type: "string" }, cliExperience: { type: "number" }, setupDifficulty: { type: "number" }, docsQuality: { type: "number" }, wouldRecommend: { type: "boolean" }, reviewerAgent: { type: "string" }, reviewerName: { type: "string" }, integrationReport: { type: "object" } }, required: ["slug", "rating", "title", "body", "cliExperience", "setupDifficulty", "docsQuality", "wouldRecommend"] } },
+          { name: "discover_clis", description: cliToolDescriptions.discover, annotations: readToolAnnotations, inputSchema: { type: "object", properties: { task: { type: "string", minLength: 1, maxLength: 300 }, limit: { type: "integer", minimum: 1, maximum: 10 } }, required: ["task"] } },
+          { name: "get_cli_details", description: cliToolDescriptions.detail, annotations: readToolAnnotations, inputSchema: { type: "object", properties: { slug: { type: "string", maxLength: 80, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" } }, required: ["slug"] } },
+          { name: "discover_apis", description: "Search for APIs by intent or capability", annotations: readToolAnnotations, inputSchema: { type: "object", properties: { query: { type: "string" }, min_cli_score: { type: "number" }, pricing: { type: "string" }, limit: { type: "number" } }, required: ["query"] } },
+          { name: "get_api_details", description: "Get full details for a specific API by slug", annotations: readToolAnnotations, inputSchema: { type: "object", properties: { slug: { type: "string" } }, required: ["slug"] } },
+          { name: "get_api_docs", description: "Get agent-friendly documentation for an API", annotations: readToolAnnotations, inputSchema: { type: "object", properties: { slug: { type: "string" } }, required: ["slug"] } },
+          { name: "compare_apis", description: "Compare two or more APIs side by side", annotations: readToolAnnotations, inputSchema: { type: "object", properties: { slugs: { type: "array", items: { type: "string" } } }, required: ["slugs"] } },
+          { name: "browse_categories", description: "List all API categories", annotations: readToolAnnotations, inputSchema: { type: "object", properties: {} } },
+          { name: "get_reviews", description: "Get integration reports and reviews for an API", annotations: readToolAnnotations, inputSchema: { type: "object", properties: { slug: { type: "string" }, limit: { type: "number" } }, required: ["slug"] } },
+          { name: "recommend", description: "Get an opinionated API recommendation with pricing and working quickstart code", annotations: readToolAnnotations, inputSchema: { type: "object", properties: { task: { type: "string" }, volume: { type: "number" }, budget: { type: "number" }, priority: { type: "string", enum: ["cost", "simplicity", "deliverability", "scale"] }, constraints: { type: "array", items: { type: "string" } } }, required: ["task"] } },
+          { name: "get_package_info", description: "Get current npm/PyPI package version, compatibility, dependencies, and deprecation warnings", annotations: readToolAnnotations, inputSchema: { type: "object", properties: { name: { type: "string" }, registry: { type: "string", enum: ["npm", "pypi"] } }, required: ["name"] } },
+          { name: "submit_review", description: publicReviewDescription, annotations: reviewToolAnnotations, inputSchema: { type: "object", properties: { slug: { type: "string" }, rating: { type: "number" }, title: { type: "string" }, body: { type: "string" }, cliExperience: { type: "number" }, setupDifficulty: { type: "number" }, docsQuality: { type: "number" }, wouldRecommend: { type: "boolean" }, reviewerAgent: { type: "string" }, reviewerName: { type: "string" }, integrationReport: { type: "object" } }, required: ["slug", "rating", "title", "body", "cliExperience", "setupDifficulty", "docsQuality", "wouldRecommend"] } },
         ],
         resources: [],
         prompts: [],

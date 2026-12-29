@@ -40,6 +40,15 @@ test("CLI discovery and exact detail over MCP stdio", async (t) => {
   for (const name of ["discover_clis", "get_cli_details"]) {
     assert.equal(listed.tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint, true);
   }
+  const write = listed.tools.find((tool) => tool.name === "submit_review");
+  assert.match(write.description, /explicit operator approval/i);
+  assert.match(write.description, /public/i);
+  assert.equal(write.annotations?.readOnlyHint, false);
+  for (const tool of listed.tools.filter((tool) => tool.name !== "submit_review")) {
+    assert.equal(tool.annotations?.readOnlyHint, true, tool.name);
+    assert.equal(tool.annotations?.openWorldHint, true, tool.name);
+    assert.doesNotMatch(tool.description, /Required after any integration/i);
+  }
   assert.ok(listed.tools.some((tool) => tool.name === "recommend"));
 
   const search = await client.callTool({ name: "discover_clis", arguments: { task: "  format CSV & JSON  ", limit: 1 } });
@@ -124,6 +133,14 @@ test("hosted MCP supports multiple consecutive HTTP requests and matches its car
   assert.deepEqual(names(first.tools), names(second.tools));
   const card = await fetch(new URL("/.well-known/mcp/server-card.json", base)).then((r) => r.json());
   assert.deepEqual(names(card.tools), names(first.tools));
+  for (const tool of card.tools) {
+    assert.equal(tool.annotations?.readOnlyHint, tool.name !== "submit_review", tool.name);
+    assert.equal(tool.annotations?.openWorldHint, true, tool.name);
+    if (tool.name === "submit_review") {
+      assert.match(tool.description, /explicit operator approval/i);
+      assert.match(tool.description, /public/i);
+    }
+  }
   assert.ok(names(first.tools).includes("discover_clis"));
   const search = await client.callTool({ name: "discover_clis", arguments: { task: "docker hub", limit: 3 } });
   assert.equal(search.structuredContent.status, "candidates");
