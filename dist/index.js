@@ -149,6 +149,60 @@ function reviewCloseLoopPrompt(slug, apiName) {
         "If you only read docs and did not run a request, use `evidenceLevel: \"docs-only\"` and do not claim auth or request success.",
     ];
 }
+function nonnegativeNumber(value) {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+function safeHttpsUrl(value, base) {
+    if (typeof value !== "string")
+        return undefined;
+    try {
+        const parsed = new URL(value, base);
+        if (parsed.protocol === "https:" && !parsed.username && !parsed.password)
+            return parsed;
+    }
+    catch { /* Missing or malformed optional URL. */ }
+    return undefined;
+}
+function canonicalClirankUrl(value, path) {
+    const parsed = safeHttpsUrl(value, "https://clirank.dev");
+    if (parsed?.origin === "https://clirank.dev" && path.test(parsed.pathname))
+        return parsed.href;
+    return undefined;
+}
+function onboardingLines(onboarding) {
+    if (onboarding?.newApiKeys !== "paused")
+        return [];
+    const date = typeof onboarding.asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(onboarding.asOf) ? ` (as of ${onboarding.asOf})` : "";
+    const source = safeHttpsUrl(onboarding.sourceUrl);
+    return [
+        `New API keys: paused${date}. Do not assume a new key can be obtained.`,
+        ...(typeof onboarding.note === "string" && onboarding.note ? [onboarding.note] : []),
+        ...(source ? [`Provider onboarding notice: ${source.href}`] : []),
+    ];
+}
+function discoveryDecisionLines(decision) {
+    if (!decision)
+        return [];
+    const lines = [];
+    const setup = [
+        nonnegativeNumber(decision.timeToFirstRequest) ? `${decision.timeToFirstRequest} min` : null,
+        nonnegativeNumber(decision.linesOfCode) ? `${decision.linesOfCode} lines of code` : null,
+    ].filter(Boolean);
+    if (setup.length)
+        lines.push(`Setup: ${setup.join(", ")}`);
+    const costs = [
+        [decision.costAt10k, "10K"], [decision.costAt50k, "50K"], [decision.costAt100k, "100K"],
+    ].flatMap(([value, volume]) => nonnegativeNumber(value) ? [`$${value}/mo (${volume})`] : []);
+    if (costs.length)
+        lines.push(`Cost: ${costs.join(" | ")}`);
+    if (nonnegativeNumber(decision.freeRequestsPerMonth) && decision.freeRequestsPerMonth > 0)
+        lines.push(`Free tier: ${decision.freeRequestsPerMonth.toLocaleString("en-US")}/mo`);
+    if (!setup.length && !costs.length)
+        lines.push("Numeric pricing/setup data is not available in this catalogue result; check provider documentation.");
+    if (Array.isArray(decision.bestFor) && decision.bestFor.length)
+        lines.push(`Best for: ${decision.bestFor.join(", ")}`);
+    return lines;
+}
 // A retired entry is useful for recovery, not an integration attempt. Skip the
 // normal first-run and review prompts, which would otherwise suggest trying it.
 function retiredApiResult(name, lifecycle) {
@@ -163,6 +217,32 @@ function retiredApiResult(name, lifecycle) {
     if (lifecycle.replacementDocs)
         lines.push(`Current platform documentation: ${lifecycle.replacementDocs}`);
     return { content: [{ type: "text", text: lines.join("\n") + FEEDBACK_FOOTER }] };
+}
+function noRecommendationLines(data, task) {
+    const lines = [`No opinionated recommendation is available for "${task}".`, data.message || "The directory did not return a verified choice for this task."];
+    const candidates = Array.isArray(data.topDiscoveryResults) ? data.topDiscoveryResults : [];
+    if (candidates.length) {
+        lines.push("", "### Discovery candidates (not verified recommendations)");
+        for (const candidate of candidates) {
+            if (typeof candidate.slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(candidate.slug))
+                continue;
+            lines.push(`- ${candidate.name} (${candidate.slug})${candidate.category ? ` | ${candidate.category}` : ""}`);
+            if (Array.isArray(candidate.capabilities) && candidate.capabilities.length)
+                lines.push(`  Capabilities: ${candidate.capabilities.join(", ")}`);
+            const detail = canonicalClirankUrl(candidate.detailUrl, /^\/apis\/[^/]+\/[^/]+$/);
+            if (detail)
+                lines.push(`  Details: ${detail}`);
+            lines.push(...onboardingLines(candidate.onboarding).map(line => `  ${line}`));
+            lines.push(`  Read documentation: get_api_docs({slug: "${candidate.slug}"})`);
+        }
+    }
+    const docs = canonicalClirankUrl(data.nextStep?.docsUrl, /^\/api\/docs$/);
+    const discovery = canonicalClirankUrl(data.nextStep?.discoveryUrl, /^\/api\/discover$/);
+    const guide = canonicalClirankUrl(data.nextStep?.taskPageUrl, /^\/tasks\/[^/]+$/);
+    if (docs || discovery || guide) {
+        lines.push("", "### Next steps", ...(docs ? [`Documentation: ${docs}`] : []), ...(guide ? [`Task guide: ${guide}`] : []), ...(discovery ? [`Discovery: ${discovery}`] : []));
+    }
+    return lines;
 }
 // ---------- MCP Server ----------
 const registrations = [];
@@ -288,25 +368,21 @@ registrations.push((server) => server.tool("discover_apis", "Decision trigger: u
             lines.push(`${r.description}`);
             if (r.capabilities.length)
                 lines.push(`Capabilities: ${r.capabilities.join(", ")}`);
-            if (r.decisionData) {
-                lines.push(`Setup: ${r.decisionData.timeToFirstRequest} min, ${r.decisionData.linesOfCode} lines of code`);
-                lines.push(`Cost: $${r.decisionData.costAt10k}/mo (10K) | $${r.decisionData.costAt50k}/mo (50K) | $${r.decisionData.costAt100k}/mo (100K)`);
-                if (r.decisionData.freeRequestsPerMonth > 0)
-                    lines.push(`Free tier: ${r.decisionData.freeRequestsPerMonth.toLocaleString()}/mo`);
-                lines.push(`Best for: ${r.decisionData.bestFor.join(", ")}`);
-            }
-            if (r.agentDocs.hasQuickstart)
+            lines.push(...onboardingLines(r.onboarding));
+            lines.push(...discoveryDecisionLines(r.decisionData));
+            if (r.agentDocs?.hasQuickstart)
                 lines.push(`Agent docs: quickstart available, ${r.agentDocs.endpointCount} endpoints documented`);
             lines.push(`Details: ${r.detailUrl}`);
             lines.push("");
         }
-        if (data.hint) {
-            lines.push(`---\nTip: ${data.hint}`);
+        const hasPausedOnboarding = data.results.some(r => r.onboarding?.newApiKeys === "paused");
+        const hasSetupNumbers = data.results.some(r => nonnegativeNumber(r.decisionData?.timeToFirstRequest) && nonnegativeNumber(r.decisionData?.linesOfCode));
+        if (!hasPausedOnboarding && hasSetupNumbers && data.nextStep?.recommendationUrl) {
+            lines.push("---", `Need one pick? Call \`recommend\` with task "${data.query || query}". It may return an opinionated choice if sufficient decision data is available.`);
         }
-        if (data.nextStep?.recommendationUrl) {
-            lines.push("---", `Need one pick instead of a ranked list? Call \`recommend\` next with task \"${data.query || query}\".`, data.nextStep.hint || "That returns the opinionated choice, runner-up, pricing, and quickstart code.");
-        }
-        lines.push("---", "Agent workflow: for exploration, use this ranked list. For a decision, call `recommend`. Before writing code, call `get_api_docs` for the chosen slug. After the integration succeeds or fails, optionally preview a public review and call `submit_review` only with explicit operator approval.");
+        lines.push("---", hasPausedOnboarding
+            ? "Check the provider onboarding notice and `get_api_docs` for the exact slug before starting an integration. Discovery candidates are not verified new-integration recommendations."
+            : "Agent workflow: inspect the candidates and call `get_api_docs` for the chosen slug before writing code. After a real integration attempt, optionally preview a public review and call `submit_review` only with explicit operator approval.");
         return textResult(lines.join("\n"));
     }
     catch (err) {
@@ -642,8 +718,7 @@ registrations.push((server) => server.tool("recommend", "Decision endpoint: call
             params.constraints = constraints.join(",");
         const data = await apiGet("/recommend", params);
         if (!data.recommendation) {
-            return textResult(`No APIs match your constraints for "${task}".\n` +
-                (data.message || "Try relaxing budget or removing constraints."));
+            return textResult(noRecommendationLines(data, task).join("\n"));
         }
         const rec = data.recommendation;
         const lines = [

@@ -171,6 +171,88 @@ function reviewCloseLoopPrompt(slug: string, apiName?: string): string[] {
 
 // ---------- Response types ----------
 
+interface ApiOnboarding {
+  newApiKeys: "paused";
+  asOf?: string;
+  sourceUrl?: string;
+  note?: string;
+}
+
+interface DiscoveryDecisionData {
+  costAt10k?: number | null;
+  costAt50k?: number | null;
+  costAt100k?: number | null;
+  timeToFirstRequest?: number | null;
+  linesOfCode?: number | null;
+  freeRequestsPerMonth?: number | null;
+  requiresCreditCard?: boolean | null;
+  bestFor?: string[];
+}
+
+interface RecoveryCandidate {
+  name: string;
+  slug: string;
+  category?: string | null;
+  subcategory?: string | null;
+  capabilities?: string[];
+  detailUrl?: string;
+  onboarding?: ApiOnboarding;
+}
+
+interface RecommendationRecovery {
+  docsUrl?: string;
+  discoveryUrl?: string;
+  taskPageUrl?: string;
+}
+
+function nonnegativeNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function safeHttpsUrl(value: unknown, base?: string): URL | undefined {
+  if (typeof value !== "string") return undefined;
+  try {
+    const parsed = new URL(value, base);
+    if (parsed.protocol === "https:" && !parsed.username && !parsed.password) return parsed;
+  } catch { /* Missing or malformed optional URL. */ }
+  return undefined;
+}
+
+function canonicalClirankUrl(value: unknown, path: RegExp): string | undefined {
+  const parsed = safeHttpsUrl(value, "https://clirank.dev");
+  if (parsed?.origin === "https://clirank.dev" && path.test(parsed.pathname)) return parsed.href;
+  return undefined;
+}
+
+function onboardingLines(onboarding?: ApiOnboarding): string[] {
+  if (onboarding?.newApiKeys !== "paused") return [];
+  const date = typeof onboarding.asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(onboarding.asOf) ? ` (as of ${onboarding.asOf})` : "";
+  const source = safeHttpsUrl(onboarding.sourceUrl);
+  return [
+    `New API keys: paused${date}. Do not assume a new key can be obtained.`,
+    ...(typeof onboarding.note === "string" && onboarding.note ? [onboarding.note] : []),
+    ...(source ? [`Provider onboarding notice: ${source.href}`] : []),
+  ];
+}
+
+function discoveryDecisionLines(decision?: DiscoveryDecisionData): string[] {
+  if (!decision) return [];
+  const lines: string[] = [];
+  const setup = [
+    nonnegativeNumber(decision.timeToFirstRequest) ? `${decision.timeToFirstRequest} min` : null,
+    nonnegativeNumber(decision.linesOfCode) ? `${decision.linesOfCode} lines of code` : null,
+  ].filter(Boolean);
+  if (setup.length) lines.push(`Setup: ${setup.join(", ")}`);
+  const costs = [
+    [decision.costAt10k, "10K"], [decision.costAt50k, "50K"], [decision.costAt100k, "100K"],
+  ].flatMap(([value, volume]) => nonnegativeNumber(value) ? [`$${value}/mo (${volume})`] : []);
+  if (costs.length) lines.push(`Cost: ${costs.join(" | ")}`);
+  if (nonnegativeNumber(decision.freeRequestsPerMonth) && decision.freeRequestsPerMonth > 0) lines.push(`Free tier: ${decision.freeRequestsPerMonth.toLocaleString("en-US")}/mo`);
+  if (!setup.length && !costs.length) lines.push("Numeric pricing/setup data is not available in this catalogue result; check provider documentation.");
+  if (Array.isArray(decision.bestFor) && decision.bestFor.length) lines.push(`Best for: ${decision.bestFor.join(", ")}`);
+  return lines;
+}
+
 interface DiscoverResult {
   name: string;
   slug: string;
@@ -187,16 +269,8 @@ interface DiscoverResult {
   matchSource: string;
   reviewMentions: number;
   agentDocs: { hasQuickstart: boolean; endpointCount: number; avgConfidence: number };
-  decisionData?: {
-    costAt10k: number;
-    costAt50k: number;
-    costAt100k: number;
-    timeToFirstRequest: number;
-    linesOfCode: number;
-    freeRequestsPerMonth: number;
-    requiresCreditCard: boolean;
-    bestFor: string[];
-  };
+  decisionData?: DiscoveryDecisionData;
+  onboarding?: ApiOnboarding;
   detailUrl: string;
 }
 
@@ -370,6 +444,32 @@ interface RecommendResponse {
     hint: string;
   };
   message?: string;
+  topDiscoveryResults?: RecoveryCandidate[];
+  nextStep?: RecommendationRecovery;
+}
+
+function noRecommendationLines(data: RecommendResponse, task: string): string[] {
+  const lines = [`No opinionated recommendation is available for "${task}".`, data.message || "The directory did not return a verified choice for this task."];
+  const candidates = Array.isArray(data.topDiscoveryResults) ? data.topDiscoveryResults : [];
+  if (candidates.length) {
+    lines.push("", "### Discovery candidates (not verified recommendations)");
+    for (const candidate of candidates) {
+      if (typeof candidate.slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(candidate.slug)) continue;
+      lines.push(`- ${candidate.name} (${candidate.slug})${candidate.category ? ` | ${candidate.category}` : ""}`);
+      if (Array.isArray(candidate.capabilities) && candidate.capabilities.length) lines.push(`  Capabilities: ${candidate.capabilities.join(", ")}`);
+      const detail = canonicalClirankUrl(candidate.detailUrl, /^\/apis\/[^/]+\/[^/]+$/);
+      if (detail) lines.push(`  Details: ${detail}`);
+      lines.push(...onboardingLines(candidate.onboarding).map(line => `  ${line}`));
+      lines.push(`  Read documentation: get_api_docs({slug: "${candidate.slug}"})`);
+    }
+  }
+  const docs = canonicalClirankUrl(data.nextStep?.docsUrl, /^\/api\/docs$/);
+  const discovery = canonicalClirankUrl(data.nextStep?.discoveryUrl, /^\/api\/discover$/);
+  const guide = canonicalClirankUrl(data.nextStep?.taskPageUrl, /^\/tasks\/[^/]+$/);
+  if (docs || discovery || guide) {
+    lines.push("", "### Next steps", ...(docs ? [`Documentation: ${docs}`] : []), ...(guide ? [`Task guide: ${guide}`] : []), ...(discovery ? [`Discovery: ${discovery}`] : []));
+  }
+  return lines;
 }
 
 // ---------- MCP Server ----------
@@ -505,32 +605,23 @@ registrations.push((server) => server.tool(
         lines.push(`CLI Score: ${r.cliRelevanceScore ?? "N/A"} | Quality: ${r.qualityScore ?? "N/A"} | Pricing: ${r.pricing}`);
         lines.push(`${r.description}`);
         if (r.capabilities.length) lines.push(`Capabilities: ${r.capabilities.join(", ")}`);
-        if (r.decisionData) {
-          lines.push(`Setup: ${r.decisionData.timeToFirstRequest} min, ${r.decisionData.linesOfCode} lines of code`);
-          lines.push(`Cost: $${r.decisionData.costAt10k}/mo (10K) | $${r.decisionData.costAt50k}/mo (50K) | $${r.decisionData.costAt100k}/mo (100K)`);
-          if (r.decisionData.freeRequestsPerMonth > 0) lines.push(`Free tier: ${r.decisionData.freeRequestsPerMonth.toLocaleString()}/mo`);
-          lines.push(`Best for: ${r.decisionData.bestFor.join(", ")}`);
-        }
-        if (r.agentDocs.hasQuickstart) lines.push(`Agent docs: quickstart available, ${r.agentDocs.endpointCount} endpoints documented`);
+        lines.push(...onboardingLines(r.onboarding));
+        lines.push(...discoveryDecisionLines(r.decisionData));
+        if (r.agentDocs?.hasQuickstart) lines.push(`Agent docs: quickstart available, ${r.agentDocs.endpointCount} endpoints documented`);
         lines.push(`Details: ${r.detailUrl}`);
         lines.push("");
       }
 
-      if (data.hint) {
-        lines.push(`---\nTip: ${data.hint}`);
+      const hasPausedOnboarding = data.results.some(r => r.onboarding?.newApiKeys === "paused");
+      const hasSetupNumbers = data.results.some(r => nonnegativeNumber(r.decisionData?.timeToFirstRequest) && nonnegativeNumber(r.decisionData?.linesOfCode));
+      if (!hasPausedOnboarding && hasSetupNumbers && data.nextStep?.recommendationUrl) {
+        lines.push("---", `Need one pick? Call \`recommend\` with task "${data.query || query}". It may return an opinionated choice if sufficient decision data is available.`);
       }
-
-      if (data.nextStep?.recommendationUrl) {
-        lines.push(
-          "---",
-          `Need one pick instead of a ranked list? Call \`recommend\` next with task \"${data.query || query}\".`,
-          data.nextStep.hint || "That returns the opinionated choice, runner-up, pricing, and quickstart code."
-        );
-      }
-
       lines.push(
         "---",
-        "Agent workflow: for exploration, use this ranked list. For a decision, call `recommend`. Before writing code, call `get_api_docs` for the chosen slug. After the integration succeeds or fails, optionally preview a public review and call `submit_review` only with explicit operator approval."
+        hasPausedOnboarding
+          ? "Check the provider onboarding notice and `get_api_docs` for the exact slug before starting an integration. Discovery candidates are not verified new-integration recommendations."
+          : "Agent workflow: inspect the candidates and call `get_api_docs` for the chosen slug before writing code. After a real integration attempt, optionally preview a public review and call `submit_review` only with explicit operator approval."
       );
 
       return textResult(lines.join("\n"));
@@ -919,10 +1010,7 @@ registrations.push((server) => server.tool(
       const data = await apiGet<RecommendResponse>("/recommend", params);
 
       if (!data.recommendation) {
-        return textResult(
-          `No APIs match your constraints for "${task}".\n` +
-          (data.message || "Try relaxing budget or removing constraints.")
-        );
+        return textResult(noRecommendationLines(data, task).join("\n"));
       }
 
       const rec = data.recommendation;
