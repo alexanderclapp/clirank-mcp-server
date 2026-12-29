@@ -54,6 +54,9 @@ test("retired exact docs and details preserve official migration guidance withou
   assert.notEqual(activeDocs.isError,true);
   assert.match(text(activeDocs), /Base URL: https:\/\/api\.resend\.com/);
   assert.match(text(activeDocs), /submit_review/);
+  assert.match(text(activeDocs), /explicit operator approval/i);
+  assert.match(text(activeDocs), /Do not submit the example/i);
+  assert.match(text(activeDocs), /credentials or confidential/i);
   const activeDetails = await call("get_api_details",active.slug);
   assert.notEqual(activeDetails.isError,true);
   assert.match(text(activeDetails), /Resend API/);
