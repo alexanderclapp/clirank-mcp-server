@@ -4,7 +4,7 @@ description: Use when choosing third-party APIs, SDKs, CLIs, or MCP servers for 
 license: MIT
 metadata:
   author: CLIRank
-  version: "1.1.0"
+  version: "1.1.1"
   source: https://clirank.dev/skills/api-selection-with-clirank/SKILL.md
 ---
 
@@ -55,23 +55,32 @@ Use the public HTTP endpoints. No CLIRank auth is required. Send only a general 
 curl "https://clirank.dev/api/discover?q=send+transactional+emails&limit=5&source_hint=github-mcp-skill"
 ```
 
-For a task-shaped recommendation:
+For a task-shaped recommendation, include the actual monthly volume and only a budget the user specified. This read-only example has no hard budget:
 
 ```bash
-curl "https://clirank.dev/api/recommend?task=send+transactional+emails&budget=free&limit=3&source_hint=github-mcp-skill"
+curl "https://clirank.dev/api/recommend?task=send+transactional+emails&volume=10000&source_hint=github-mcp-skill"
 ```
 
-For details about one API:
+If the user needs a free option, use an explicit numeric budget and the actual volume. For example:
 
 ```bash
-curl "https://clirank.dev/api/apis/resend-api"
+curl "https://clirank.dev/api/recommend?task=send+transactional+emails&volume=1000&budget=0&source_hint=github-mcp-skill"
 ```
+
+Read `recommendation.slug` from the response. Then inspect the exact returned provider's detail and docs. The links below use Resend only as an example; substitute the actual slug.
+
+```bash
+curl "https://clirank.dev/api/apis/resend-api?source_hint=github-mcp-skill"
+curl "https://clirank.dev/api/docs?slug=resend-api&source_hint=github-mcp-skill"
+```
+
+A null recommendation means CLIRank did not find a sufficiently supported fit for that request, not that no provider exists. Preserve the user's hard constraints; use discovery with the same task and inspect relevant candidate docs. The generic `availableApis` diagnostic is not a ranked list of matches or evidence of affordability. If no candidate fits, say so and ask before relaxing constraints.
 
 If the agent has the CLIRank MCP server installed, use the MCP tools instead:
 
 - `discover_apis` for broad discovery.
 - `recommend` for task-shaped selection.
-- `get_api_details` or equivalent API detail lookup before implementation.
+- `get_api_details` and `get_api_docs` for the actual returned slug before implementation. If no recommendation is returned, inspect relevant `discover_apis` candidates without relaxing user constraints.
 - `submit_review` only after a real integration attempt, preview and explicit operator approval.
 
 ### 3. Evaluate candidates by agent-readiness
@@ -100,7 +109,7 @@ If a returned candidate includes a `workflowEvidence` URL, inspect the exact pub
 
 Give the user a concise recommendation:
 
-- Best default: the provider you would integrate first.
+- Best default: the provider you would integrate first, or no supported recommendation under the current constraints.
 - Best cheap/free option if different.
 - Best enterprise/compliance option if relevant.
 - Why not the obvious alternatives.
@@ -151,7 +160,7 @@ Verification: <what was tested, or what blocks live testing>
 
 - [ ] The project task and constraints were extracted.
 - [ ] CLIRank was queried through `/api/discover`, `/api/recommend`, or MCP tools.
-- [ ] At least two plausible candidates were considered unless CLIRank returned only one strong match.
+- [ ] Plausible candidates were considered where available; if no candidate fits, the recommendation abstains without relaxing constraints.
 - [ ] The final recommendation explains agent-readiness, not just brand popularity.
 - [ ] The integration was tested headlessly or the missing credential/blocker was reported.
 - [ ] Any optional external review or execution outcome was explicitly approved after the operator reviewed the exact sanitized content; otherwise no submission was made.
