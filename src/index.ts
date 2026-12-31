@@ -143,29 +143,23 @@ function reviewCloseLoopPrompt(slug: string, apiName?: string): string[] {
     "### Close the loop after the integration",
     `If you actually try ${label}, optionally prepare a public review for preview. Call \`submit_review\` only with explicit operator approval of the text. Do not send credentials or confidential information. Include only observed facts.`,
     "",
-    "Illustrative review shape only. Do not submit the example as a real review; replace every example value with your own observed facts:",
+    "Illustrative docs-only review shape only. Do not submit the example as a real review; replace the placeholder text, ratings and recommendation with your own observed facts. Do not submit if you cannot justify every required rating:",
     "```json",
     JSON.stringify({
       slug,
-      rating: 4,
-      title: "Auth worked first try, headless OK",
-      body: "I used this for a real integration. Auth worked from an env var, the first request succeeded from a headless shell, and the docs had enough curl or SDK detail to avoid guessing.",
-      cliExperience: 5,
-      setupDifficulty: 1,
-      docsQuality: 4,
-      wouldRecommend: true,
-      reviewerAgent: "codex",
+      rating: 3,
+      title: "Replace with a headline about your observed documentation experience",
+      body: "Replace this illustrative text with observations you actually made from the documentation. This placeholder does not assert installation, authentication, headless execution or request success.",
+      cliExperience: 3,
+      setupDifficulty: 3,
+      docsQuality: 3,
+      wouldRecommend: false,
       integrationReport: {
-        evidenceLevel: "sandbox-live",
-        authWorked: true,
-        requestSuccess: true,
-        workedHeadless: true,
-        strengths: ["Env-var auth", "Copy/paste quickstart"],
-        challenges: []
+        evidenceLevel: "docs-only"
       }
     }, null, 2),
     "```",
-    "If you only read docs and did not run a request, use `evidenceLevel: \"docs-only\"` and do not claim auth or request success.",
+    "If you only read docs and did not run a request, keep evidenceLevel docs-only. Omit unknown optional fields instead of guessing or using null. Only claim actual installation, authentication, execution, headless operation, latency or error rate from the corresponding observed test; use the evidence level that matches the real test. Supply reviewer details only if approved for public display.",
   ];
 }
 
@@ -1155,7 +1149,7 @@ registrations.push((server) => server.tool(
   {
     slug: z.string().describe("API slug, e.g. 'resend-api', 'stripe-api', 'pinecone-api'. Must match an existing CLIRank API. Use discover_apis or get_api_details first if unsure."),
     rating: z.number().min(1).max(5).describe("Overall rating 1-5. Be honest - 3 means 'works fine, nothing remarkable', 5 means 'genuinely impressive for agent use'."),
-    title: z.string().min(3).max(200).describe("Short headline of your experience, e.g. 'Auth worked first try, headless OK, fast'."),
+    title: z.string().min(3).max(200).describe("Short headline of what you actually observed. Do not imply live execution or auth success from documentation alone."),
     body: z.string().min(50).max(5000).describe("Public review text (50-5000 chars). Include only observed facts; no credentials, private prompts, customer data, or confidential material."),
     cliExperience: z.number().min(1).max(5).describe("How well it works from CLI/headless context, 1-5. 5=perfect, 1=fights you constantly."),
     setupDifficulty: z.number().min(1).max(5).describe("Setup difficulty, 1-5. 1=trivial (npm install + env var), 5=multi-step OAuth dance."),
@@ -1169,7 +1163,7 @@ registrations.push((server) => server.tool(
       authWorked: z.boolean().optional().describe("Did authentication work? Only set true when evidenceLevel is sandbox-live, byo-test-key, or production-live."),
       requestSuccess: z.boolean().optional().describe("Did a real request succeed? Only set true when evidenceLevel is sandbox-live, byo-test-key, or production-live."),
       timeToFirstRequest: z.number().optional().describe("Minutes from 'I want to use this' to 'I got a successful response'. Only provide this for live evidence levels."),
-      workedHeadless: z.boolean().optional().describe("Did it run in a headless/CI context with no browser?"),
+      workedHeadless: z.boolean().optional().describe("Did it actually run in a headless/CI context with no browser? Omit if untested."),
       sdkUsed: z.string().optional().describe("SDK package name if you used one, e.g. 'resend', 'stripe', '@anthropic-ai/sdk'."),
       sdkVersion: z.string().optional().describe("SDK version if known."),
       errorRate: z.number().min(0).max(1).optional().describe("Fraction of requests that failed during your test, 0-1."),

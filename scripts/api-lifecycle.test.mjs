@@ -57,6 +57,17 @@ test("retired exact docs and details preserve official migration guidance withou
   assert.match(text(activeDocs), /explicit operator approval/i);
   assert.match(text(activeDocs), /Do not submit the example/i);
   assert.match(text(activeDocs), /credentials or confidential/i);
+  const illustrative = text(activeDocs).match(/Illustrative[\s\S]*?```json\n([\s\S]*?)\n```/i);
+  assert.ok(illustrative, "docs-only review example is present");
+  const example = JSON.parse(illustrative[1]);
+  assert.equal(example.slug, active.slug);
+  assert.equal(example.integrationReport.evidenceLevel, "docs-only");
+  for (const field of ["authWorked","requestSuccess","workedHeadless","timeToFirstRequest","errorRate"]) assert.ok(!Object.hasOwn(example.integrationReport, field), field);
+  for (const field of ["reviewerAgent","reviewerName"]) assert.ok(!Object.hasOwn(example,field), field);
+  assert.doesNotMatch(example.title + example.body, /Auth worked|first request succeeded|I used this for a real integration/i);
+  assert.match(text(activeDocs), /omit unknown/i);
+  assert.match(text(activeDocs), /do not submit if .*required rating/i);
+
   const activeDetails = await call("get_api_details",active.slug);
   assert.notEqual(activeDetails.isError,true);
   assert.match(text(activeDetails), /Resend API/);
