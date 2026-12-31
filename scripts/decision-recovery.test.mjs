@@ -48,5 +48,7 @@ test('partial discovery and no-recommendation recovery preserve real evidence an
  const noMatch=await call('recommend',{task:'unknown'});assert.doesNotMatch(noMatch,/No APIs match your constraints|Try relaxing budget/);
  const malformed=await call('recommend',{task:'malformed links'});assert.match(malformed,/get_api_docs/);assert.doesNotMatch(malformed,/other\.invalid|javascript:|invalid slug|not-a-discovery-route|http:\/\/clirank\.dev\/tasks/);
  const positive=await call('recommend',{task:'send transactional emails'});assert.match(positive,/## Recommendation: Resend API/);assert.match(positive,/\$20\.00/);assert.match(positive,/explicit operator approval/i);
+ const illustrative=positive.match(/Illustrative[\s\S]*?```json\n([\s\S]*?)\n```/i);assert.ok(illustrative);const example=JSON.parse(illustrative[1]);assert.equal(example.slug,resend.slug);assert.equal(example.integrationReport.evidenceLevel,'docs-only');for(const f of ['authWorked','requestSuccess','workedHeadless','timeToFirstRequest','errorRate'])assert.ok(!Object.hasOwn(example.integrationReport,f),f);assert.ok(!Object.hasOwn(example,'reviewerAgent')&&!Object.hasOwn(example,'reviewerName'));
+
  assert.ok(requested.every(x=>x.method==='GET'&&x.url.searchParams.get('source_hint')==='mcp-server'&&/^clirank-mcp\//.test(x.ua)));
 });
