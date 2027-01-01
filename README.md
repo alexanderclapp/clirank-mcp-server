@@ -24,6 +24,26 @@ npx -y clirank-mcp-server@latest
 
 Use it before an agent picks a third-party API, SDK, SaaS product, or MCP server. Good searches include transactional email APIs, payment APIs, auth APIs, database APIs, image generation APIs, deployment APIs, LLM APIs, and secrets/compliance APIs.
 
+## Connect directly to the hosted MCP (no npm install)
+
+If your MCP client supports Streamable HTTP, choose the hosted connection to skip the local Node/npm setup. No CLIRank API key is required.
+
+Claude Code:
+
+```bash
+claude mcp add --transport http clirank https://clirank-mcp.fly.dev/mcp
+```
+
+Codex CLI:
+
+```bash
+codex mcp add clirank --url https://clirank-mcp.fly.dev/mcp
+```
+
+Run only the command for your client. If you already have an MCP server named `clirank`, inspect that configuration first rather than replacing a working connection. In Claude Code use `/mcp` to verify the connection; in Codex use `codex mcp list`. Then ask the agent to recommend an API for sending transactional emails and read the matched docs, without sending an email or calling a third-party API. Use the stdio install below if your client does not support remote MCP.
+
+Client reference: [Claude Code MCP](https://code.claude.com/docs/en/mcp-quickstart) and [Codex remote MCP](https://developers.openai.com/learn/docs-mcp).
+
 ## Install the API-selection skill (optional)
 
 For coding agents that support [Agent Skills](https://agentskills.io/), use the existing CLIRank decision workflow even without an MCP server. Preview the skill before installing it into the current project:
