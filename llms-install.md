@@ -12,6 +12,26 @@ npx -y clirank-mcp-server@latest
 
 No API key is required. The server talks to `https://clirank.dev/api` by default. Use it before installing an SDK or choosing a third-party API for email, payments, auth, databases, image generation, deployment, LLMs, or secrets/compliance work.
 
+## Connect directly to the hosted MCP (no npm install)
+
+If your MCP client supports Streamable HTTP, choose the hosted connection to skip the local Node/npm setup. No CLIRank API key is required.
+
+Claude Code:
+
+```bash
+claude mcp add --transport http clirank https://clirank-mcp.fly.dev/mcp
+```
+
+Codex CLI:
+
+```bash
+codex mcp add clirank --url https://clirank-mcp.fly.dev/mcp
+```
+
+Run only the command for your client. If you already have an MCP server named `clirank`, inspect that configuration first rather than replacing a working connection. In Claude Code use `/mcp` to verify the connection; in Codex use `codex mcp list`. Then ask the agent to recommend an API for sending transactional emails and read the matched docs, without sending an email or calling a third-party API. Use the stdio install below if your client does not support remote MCP.
+
+Client reference: [Claude Code MCP](https://code.claude.com/docs/en/mcp-quickstart) and [Codex remote MCP](https://developers.openai.com/learn/docs-mcp).
+
 ## Standard MCP config
 
 Use this config for MCP clients that support `mcpServers`:
